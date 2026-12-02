@@ -32,5 +32,7 @@ pids
 temp/
 
 # Potentially sensitive data
+.env
+.env.*
 docs/discovery*/
 

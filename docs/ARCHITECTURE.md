@@ -1,205 +1,88 @@
-# MCP-MAC ARCHITECTURE
+# mcp-mac Architecture
 
-**Created**: September 11, 2025  
-**Last Updated**: September 11, 2025 (21:46)  
-**Purpose**: System design and technical implementation overview
+**Updated:** 2026-12-02  
+**Stack:** TypeScript 5, Node.js `>=20` (ESM / `NodeNext`), `@modelcontextprotocol/server` v2, `zod` v4.
 
 ---
 
-## **SYSTEM OVERVIEW**
-
-MCP-Mac is a Model Context Protocol (MCP) server that provides AI agents with controlled access to macOS applications through AppleScript automation.
-
-### **High-Level Architecture**
+## High-Level Overview
 
 ```
-AI Agent (Q CLI, etc.)
-    ↓ MCP Protocol
-MCP-Mac Server (Node.js/TypeScript)
-    ↓ AppleScript Commands
-macOS Applications (Finder, Mail, Contacts)
-    ↓ User Data Access
-Local macOS System
+MCP Client (Claude Desktop, Cursor, Antigravity, etc.)
+    │  JSON-RPC over local stdio
+    ▼
+src/index.ts          (thin stdio entry point via serveStdio + SIGINT/SIGTERM cleanup)
+    │
+    ▼
+src/server.ts         (createServer(runner, config) factory — 25 tools across 9 modules)
+    │
+    ▼
+src/tools/*.ts        (Zod input validation + MCP safety annotations + output formatting)
+    │
+    ▼
+src/runner.ts         (CommandRunner interface -> MacCommandRunner using execFile ONLY)
+    │
+    ├─► /usr/bin/osascript  (-e <script> -- ...argv)  ──► Finder, Mail, Contacts, Reminders, Notes, TextEdit, Calendar
+    └─► /usr/bin/shortcuts  (...argv)                 ──► Apple Shortcuts / App Intents
 ```
 
-## **TECHNICAL IMPLEMENTATION**
+---
 
-### Project Structure Standards
+## Project Layout
+
 ```
 mcp-mac/
-├── package.json          # Project dependencies and scripts
-├── tsconfig.json         # TypeScript configuration
 ├── src/
-│   └── index.ts         # MCP server entry point
-├── tests/               # Automated test scripts
-├── dist/                # Compiled JavaScript output
-└── docs/                # Project documentation
+│   ├── index.ts           # Executable stdio entry point (dist/index.js)
+│   ├── server.ts          # McpServer factory registering all 25 tools
+│   ├── runner.ts          # CommandRunner interface + execFile-only MacCommandRunner
+│   ├── config.ts          # Opt-in safety flags & timeout clamping
+│   ├── tool-helpers.ts    # MCP annotation presets, okText/errText (isError: true), record splitting
+│   ├── date-utils.ts      # Strict calendar date/time parsing & validation
+│   └── tools/
+│       ├── finder.ts      # 2 read-only tools (POSIX paths, Recents-safe)
+│       ├── mail.ts        # 3 read-only + 1 draft + 1 opt-in verified send
+│       ├── contacts.ts    # 2 read-only tools (+ exported fetchContactInfo helper)
+│       ├── reminders.ts   # 2 read-only + 1 create (allday due date, default list)
+│       ├── notes.ts       # 3 read-only (title+body, skips locked/deleted) + 1 HTML-escaped create
+│       ├── textedit.ts    # 1 read-only (non-launching) + 1 create (+ exported helper)
+│       ├── calendar.ts    # 3 read-only + 1 writable-calendar create
+│       ├── workflow.ts    # 1 composite tool reusing Contacts + TextEdit helpers
+│       └── shortcuts.ts   # 1 read-only list + 1 opt-in locked run
+├── scripts/
+│   ├── check-safety.mjs   # Static safety guard (blocks shell exec in src/ and child_process in tests)
+│   └── smoke-ro.ts        # Strictly read-only live check (make smoke-ro)
+├── tests/
+│   ├── slice1-runner-and-server.test.ts
+│   ├── slice2-readonly-tools.test.ts
+│   ├── slice3-write-tools.test.ts
+│   ├── slice4-shortcuts.test.ts
+│   └── run_tool.ts        # Manual single-tool CLI helper
+├── Makefile               # Canonical commands: test, check, dev, smoke-ro
+└── docs/                  # Architecture and historical AppleScript lessons
 ```
-
-### **TypeScript Configuration Requirements**
-- **Target**: ES2022 for modern Node.js compatibility
-- **Module**: ESNext with Node.js resolution
-- **Strict Mode**: Enabled for type safety
-- **Source Maps**: Required for debugging
-
-### **MCP Server Implementation Standards**
-- **Transport**: StdioServerTransport for CLI integration
-- **Error Handling**: Proper null checking for MCP request arguments (`args?.property`)
-- **Tool Registration**: All tools must be registered in ListToolsRequestSchema handler
-- **Response Format**: Use MCP content array format with type/text structure
-
-### **Build/Test Verification Process**
-- [ ] **Build Verification**: `npm run build` must complete without TypeScript errors
-- [ ] **Server Startup Test**: `npm start` must initialize without runtime errors
-- [ ] **Tool Registration Test**: Server must list all implemented tools
-- [ ] **Individual Tool Test**: Each tool must execute without errors
-
-### **Buffer Management Standards**
-- **Selective Property Retrieval**: Maximum 5-10 properties per AppleScript query
-- **Multi-line Scripts**: Use variable assignment for complex property access
-- **Output Size Limits**: Test tools with extensive data to verify buffer compliance
-- **Chunked Operations**: Design multiple focused tools rather than single comprehensive tool
-
-## **CORE COMPONENTS**
-
-### **MCP Server (src/index.ts)**
-- **Transport**: StdioServerTransport for CLI integration
-- **Protocol**: Implements MCP standard for tool registration and execution
-- **Error Handling**: Proper null checking and error propagation
-- **Tool Registry**: Dynamic tool registration with parameter validation
-
-### **AppleScript Execution Layer**
-- **Command Execution**: Uses Node.js `child_process.exec` to run AppleScript
-- **Output Processing**: Converts AppleScript results to user-friendly formats
-- **Error Management**: Handles AppleScript errors and timeouts
-- **Buffer Management**: Prevents stdout overflow with selective property retrieval
-
-### **Application Interfaces**
-
-#### **Finder Interface**
-- **Selection Access**: Gets currently selected files/folders
-- **Path Processing**: Converts AppleScript aliases to POSIX paths
-- **UI Compatibility**: Removes system artifacts (`.localized` suffixes)
-- **Type Detection**: Handles files vs directories differently
-
-#### **Mail Interface**  
-- **Account Management**: Lists all configured email accounts
-- **Inbox Monitoring**: Real-time unread message counts
-- **Multi-Account Support**: Aggregates data across all accounts
-- **State Synchronization**: No caching issues, always current
-
-#### **Contacts Interface**
-- **Search Functionality**: Substring-based contact search
-- **Data Retrieval**: Selective property access to prevent buffer overflow
-- **Duplicate Handling**: Returns "first match" for duplicate names
-- **Field Management**: Handles missing/empty contact fields
-
-## **DATA FLOW**
-
-### **Tool Execution Flow**
-1. **AI Request** → MCP server receives tool call with parameters
-2. **Validation** → Parameter validation and permission checking
-3. **AppleScript Generation** → Dynamic script creation based on tool and parameters
-4. **Execution** → AppleScript runs against target macOS application
-5. **Processing** → Raw output converted to user-friendly format
-6. **Response** → Formatted result returned to AI agent
-
-### **Error Handling Flow**
-1. **AppleScript Errors** → Captured and categorized
-2. **Buffer Overflow** → Prevented through selective property retrieval
-3. **Application State** → Verified against UI when possible
-4. **User Feedback** → Meaningful error messages for troubleshooting
-
-## **TECHNICAL STANDARDS**
-
-### **TypeScript Configuration**
-- **Target**: ES2022 for modern Node.js compatibility
-- **Module**: ESNext with Node.js resolution
-- **Strict Mode**: Enabled for type safety
-- **Source Maps**: Required for debugging
-
-### **AppleScript Patterns**
-
-#### **Simple Queries**
-```applescript
-tell application "Mail" to get unread count of inbox
-```
-
-#### **Complex Queries (Buffer-Safe)**
-```applescript
-tell application "Contacts"
-    set targetPerson to first person whose name contains "John"
-    set personName to name of targetPerson
-    set personOrg to organization of targetPerson
-    return personName & " | " & personOrg
-end tell
-```
-
-### **Output Processing Standards**
-- **UI-Friendly Names**: Remove system artifacts and technical details
-- **Consistent Formatting**: Standardized output formats across tools
-- **Error Clarity**: Meaningful messages for both AI and human users
-- **Data Validation**: Verify results against application UI when possible
-
-## **SECURITY CONSIDERATIONS**
-
-### **Data Access**
-- **Local Only**: All processing happens on user's machine
-- **No Network**: No external data transmission
-- **Standard APIs**: Uses official AppleScript interfaces
-- **User Control**: AI requests require user approval through MCP client
-
-### **Permission Model**
-- **Application Access**: Requires macOS accessibility permissions
-- **Data Scope**: Limited to what AppleScript can access
-- **User Awareness**: All actions visible in target applications
-- **Audit Trail**: All commands logged through MCP protocol
-
-## **PERFORMANCE CHARACTERISTICS**
-
-### **Response Times**
-- **Simple Queries**: < 100ms (inbox count, account list)
-- **Search Operations**: 100-500ms (contact search, file selection)
-- **Complex Retrieval**: 500ms-2s (detailed contact info)
-
-### **Resource Usage**
-- **Memory**: Minimal, no data caching
-- **CPU**: Low, primarily I/O bound
-- **Disk**: No persistent storage beyond logs
-
-### **Scalability Limits**
-- **Concurrent Requests**: Single-threaded, sequential processing
-- **Data Volume**: Limited by AppleScript buffer sizes
-- **Application State**: Dependent on target application responsiveness
-
-## **KNOWN LIMITATIONS**
-
-### **AppleScript Constraints**
-- **Buffer Overflow**: Large property queries can exceed stdout limits
-- **UI Mismatch**: AppleScript object models don't always match UI terminology
-- **Application Dependency**: Requires target applications to be available
-- **Error Handling**: Limited error detail from AppleScript layer
-
-### **Platform Dependencies**
-- **macOS Only**: No cross-platform compatibility
-- **Version Sensitivity**: AppleScript APIs can change between macOS versions
-- **Application Updates**: Target app updates may break functionality
-- **Accessibility Requirements**: Needs system accessibility permissions
-
-## **FUTURE ARCHITECTURE CONSIDERATIONS**
-
-### **Potential Improvements**
-- **Caching Layer**: For frequently accessed data
-- **Batch Operations**: Multiple commands in single AppleScript execution
-- **Error Recovery**: Automatic retry mechanisms
-- **Performance Monitoring**: Response time tracking and optimization
-
-### **Expansion Areas**
-- **Additional Applications**: Safari, Messages, Reminders, etc.
-- **Advanced Workflows**: Multi-step automation sequences
-- **Configuration Management**: User preferences and customization
-- **Plugin Architecture**: Third-party tool development
 
 ---
 
-*This architecture enables reliable AI-driven macOS automation while maintaining security and user control.*
+## Security & macOS 27 Design Principles
+
+1. **Zero Shell Execution:** `src/runner.ts` is the sole module permitted to import `node:child_process`, and it uses `execFile` exclusively against absolute system paths (`/usr/bin/osascript`, `/usr/bin/shortcuts`). `scripts/check-safety.mjs` and `.git/hooks/pre-commit` mechanically block `exec`, `execSync`, `spawn`, `fork`, and `shell: true`.
+2. **Safe Argument & Output Boundaries:**
+   - All user/AI parameters pass as raw OS `argv` entries (and NUL bytes `\0` are rejected uniformly in `src/runner.ts`).
+   - AppleScript scripts never place `character id 30`, `current date`, or `POSIX path of` inside `tell application` blocks (preventing `.sdef` dictionary collisions and `-10004` privilege bounces).
+   - List outputs join with ASCII Record Separator (`\u001E`) outside `tell` blocks so commas and newlines in user data never corrupt parsing.
+   - `shortcuts_run` rejects leading-dash flag injection, passes `<name>` before variadic `--input-path -`, closes child stdin with an `EPIPE` error listener, and omits non-text binary stdout.
+3. **Opt-In Locks on High-Risk Actions:**
+   - `mail_send_message` is disabled unless `MCP_MAC_ALLOW_SEND_MAIL=true`, verifies exact case-sensitive subject, sole To recipient, expected CC (or zero CC), zero BCC, refuses duplicate drafts, and checks Mail's boolean `send` return value.
+   - `shortcuts_run` is disabled unless `MCP_MAC_ALLOW_RUN_SHORTCUTS=true`.
+4. **Zero Full Disk Access & Honest Error Signaling:**
+   - `mcp-mac` never reads app databases directly on disk and never wakes closed apps unnecessarily.
+   - Every failure returns MCP `isError: true`, translating `-1743` Automation denials, Shortcuts privacy denials, timeouts, and buffer limits into plain-English guidance.
+
+---
+
+## Testing Strategy
+
+- **Automated (`make test`):** Runs Node's built-in `node:test` over MCP SDK v2's `InMemoryTransport` with injected `CommandRunner` fixtures and `MCP_MAC_DISABLE_LIVE_OS=1` (enforced inside both `MacCommandRunner` and `defaultExecFile`). Tests never touch real macOS apps.
+- **Static & Build (`make check`):** Runs `tsc --noEmit`, `tsc && chmod +x dist/index.js`, and `scripts/check-safety.mjs`.
+- **Manual Live Verification (`make smoke-ro`):** Spawns the built `dist/index.js` over stdio and invokes only tools whose live MCP metadata declares `readOnlyHint: true`.
