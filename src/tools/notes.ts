@@ -1,5 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
+import type { ServerConfig } from '../config.js';
 import type { CommandRunner } from '../runner.js';
 import {
   handleToolError,
@@ -8,6 +9,8 @@ import {
   readOnlyAnnotations,
   splitDelimitedRecords,
 } from '../tool-helpers.js';
+
+const NOTES_SEARCH_MIN_TIMEOUT_MS = 30_000;
 
 const NOTES_FOLDERS_SCRIPT = `
 set folderInfo to {}
@@ -35,30 +38,27 @@ on run argv
   set recentNotes to {}
   set noteCount to 0
   tell application "Notes"
-    repeat with aFolder in folders
+    repeat with aNote in notes
       if noteCount >= numLimit then exit repeat
       set folderName to ""
       try
-        set rawFolderName to name of aFolder
+        set rawFolderName to name of container of aNote
         if rawFolderName is not missing value then set folderName to (rawFolderName as text)
       end try
       if folderName is not "Recently Deleted" then
-        repeat with aNote in notes of aFolder
-          if noteCount >= numLimit then exit repeat
-          set rawNoteName to name of aNote
-          if rawNoteName is missing value then
-            set noteName to "(Untitled Note)"
-          else
-            set noteName to (rawNoteName as text)
-          end if
-          set modDateText to ""
-          try
-            set modDate to modification date of aNote
-            if modDate is not missing value then set modDateText to (modDate as string)
-          end try
-          set end of recentNotes to (noteName & " (Modified: " & modDateText & ")")
-          set noteCount to noteCount + 1
-        end repeat
+        set rawNoteName to name of aNote
+        if rawNoteName is missing value then
+          set noteName to "(Untitled Note)"
+        else
+          set noteName to (rawNoteName as text)
+        end if
+        set modDateText to ""
+        try
+          set modDate to modification date of aNote
+          if modDate is not missing value then set modDateText to (modDate as string)
+        end try
+        set end of recentNotes to (noteName & " (Modified: " & modDateText & ")")
+        set noteCount to noteCount + 1
       end if
     end repeat
   end tell
@@ -175,7 +175,11 @@ export function buildNoteHtml(title: string, content: string): string {
   return `<div><h1>${titleHtml}</h1></div><div>${bodyHtml}</div>`;
 }
 
-export function registerNotesReadTools(server: McpServer, runner: CommandRunner): void {
+export function registerNotesReadTools(
+  server: McpServer,
+  runner: CommandRunner,
+  config: ServerConfig
+): void {
   server.registerTool(
     'notes_get_folders',
     {
@@ -258,7 +262,10 @@ export function registerNotesReadTools(server: McpServer, runner: CommandRunner)
         const { stdout } = await runner.runAppleScript(
           NOTES_SEARCH_SCRIPT,
           [query, String(limit)],
-          { appName: 'Notes', timeoutMs: 30_000 }
+          {
+            appName: 'Notes',
+            timeoutMs: Math.max(config.defaultTimeoutMs, NOTES_SEARCH_MIN_TIMEOUT_MS),
+          }
         );
         const notes = splitDelimitedRecords(stdout);
         if (notes.length === 0) {

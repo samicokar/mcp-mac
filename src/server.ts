@@ -44,14 +44,14 @@ export function createServer(
   registerMailReadTools(server, runner);
   registerContactsReadTools(server, runner);
   registerRemindersReadTools(server, runner);
-  registerNotesReadTools(server, runner);
+  registerNotesReadTools(server, runner, config);
   registerTextEditReadTools(server, runner);
-  registerCalendarReadTools(server, runner);
+  registerCalendarReadTools(server, runner, config);
 
   // Slice 3: 7 Write / Action Apple App tools
   registerNotesWriteTools(server, runner);
   registerRemindersWriteTools(server, runner);
-  registerCalendarWriteTools(server, runner);
+  registerCalendarWriteTools(server, runner, config);
   registerTextEditWriteTools(server, runner);
   registerMailWriteTools(server, runner, config);
   registerWorkflowTools(server, runner);

@@ -1,8 +1,10 @@
-# MCP-MAC LESSONS LEARNED - ACTIVE
+# MCP-MAC LESSONS LEARNED — HISTORICAL ARCHIVE (v0.0.1)
+
+> **Historical note:** These notes were written during the initial September 2025 `v0.0.1` proof of concept and are kept for historical context only. In `v0.0.2+`, legacy string embedding and `discover_apps` were replaced by zero-shell `execFile` + `on run argv` parameter passing and modular MCP SDK v2 tools — see [ARCHITECTURE.md](ARCHITECTURE.md) for current patterns.
 
 **Created**: September 10, 2025  
 **Last Updated**: September 20, 2025 (16:53)  
-**Purpose**: Current/active lessons for ongoing development
+**Purpose**: Historical v0.0.1 AppleScript findings
 
 ---
 

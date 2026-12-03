@@ -66,7 +66,7 @@ mcp-mac/
 
 ## Security & macOS 27 Design Principles
 
-1. **Zero Shell Execution:** `src/runner.ts` is the sole module permitted to import `node:child_process`, and it uses `execFile` exclusively against absolute system paths (`/usr/bin/osascript`, `/usr/bin/shortcuts`). `scripts/check-safety.mjs` and `.git/hooks/pre-commit` mechanically block `exec`, `execSync`, `spawn`, `fork`, and `shell: true`.
+1. **Zero Shell Execution:** `src/runner.ts` is the sole module permitted to import `node:child_process`, and it uses `execFile` exclusively against absolute system paths (`/usr/bin/osascript`, `/usr/bin/shortcuts`). `scripts/check-safety.mjs` (run by `make check`) mechanically blocks `exec`, `execSync`, `execFileSync`, `spawn`, `fork`, default/namespace imports, and `shell: true`.
 2. **Safe Argument & Output Boundaries:**
    - All user/AI parameters pass as raw OS `argv` entries (and NUL bytes `\0` are rejected uniformly in `src/runner.ts`).
    - AppleScript scripts never place `character id 30`, `current date`, or `POSIX path of` inside `tell application` blocks (preventing `.sdef` dictionary collisions and `-10004` privilege bounces).

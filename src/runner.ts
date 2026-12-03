@@ -183,7 +183,9 @@ export function classifyRunnerError(
 
   if (
     combined.includes('-1743') ||
+    combined.includes('-1744') ||
     /not authorized to send apple events/i.test(combined) ||
+    /would require user consent/i.test(combined) ||
     /operation not permitted/i.test(combined)
   ) {
     if (binary === 'shortcuts') {

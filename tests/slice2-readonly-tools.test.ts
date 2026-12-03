@@ -331,6 +331,9 @@ test('Reminders, Notes, TextEdit, and Calendar read tools split delimited record
 
       const nRecent = await client.callTool({ name: 'notes_get_recent_notes', arguments: {} });
       assert.equal(getText(nRecent), 'Recent Notes (limit: 10):\nLatest Note (Modified: Today)');
+      const recentCall = calls.find((c) => c.script.includes('repeat with aNote in notes'));
+      assert.ok(recentCall, 'notes_get_recent_notes must iterate global notes across all folders');
+      assert.match(recentCall.script, /name of container of aNote/);
 
       const nSearch = await client.callTool({
         name: 'notes_search_notes',
@@ -354,12 +357,19 @@ test('Reminders, Notes, TextEdit, and Calendar read tools split delimited record
 
       const cToday = await client.callTool({ name: 'calendar_get_today_events', arguments: {} });
       assert.equal(getText(cToday), "Today's Events (2):\nStandup (Work) - 9:00 AM\nDentist (Home) - 2:00 PM");
+      const todayCall = calls.find((c) => c.script.includes('set todayEvents to {}'));
+      assert.ok(todayCall);
+      assert.match(todayCall.script, /copy todayStart to todayEnd/);
+      assert.match(todayCall.script, /end date > todayStart and start date <= todayEnd/);
 
       const cUpcoming = await client.callTool({
         name: 'calendar_get_upcoming_events',
         arguments: { days: 14 },
       });
       assert.equal(getText(cUpcoming), 'Upcoming Events (next 14 days):\nStandup (Work) - 9:00 AM\nDentist (Home) - 2:00 PM');
+      const upcomingCall = calls.find((c) => c.script.includes('set upcomingEvents to {}'));
+      assert.ok(upcomingCall);
+      assert.match(upcomingCall.script, /end date > startDate and start date < endDate/);
 
       // Upper/lower Zod bounds rejected without calling runner
       const countBefore = calls.length;
@@ -464,4 +474,31 @@ test('Read-only tools return isError: true on -1743 permission denials and unexp
   const fallback = handleToolError(new Error('unexpected failure'), 'Error reading Notes');
   assert.equal(fallback.isError, true);
   assert.deepEqual(fallback.content, [{ type: 'text', text: 'Error reading Notes: unexpected failure' }]);
+});
+
+test('Custom MCP_MAC_TIMEOUT_MS above 30s is honored by Calendar and Notes search tools', async () => {
+  const timeouts: number[] = [];
+  const runner: CommandRunner = {
+    async runAppleScript(_script, _args = [], options = {}) {
+      timeouts.push(options.timeoutMs ?? 0);
+      return { stdout: '', stderr: '' };
+    },
+    async runShortcuts() {
+      throw new Error('Unexpected runShortcuts call');
+    },
+  };
+
+  const server = createServer(runner, loadConfig({ MCP_MAC_TIMEOUT_MS: '90000' }));
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: 'timeout-test-client', version: '0.1.0' });
+  await server.connect(serverTransport);
+  await client.connect(clientTransport);
+  try {
+    await client.callTool({ name: 'calendar_get_today_events', arguments: {} });
+    await client.callTool({ name: 'notes_search_notes', arguments: { query: 'test' } });
+    assert.deepEqual(timeouts, [90_000, 90_000]);
+  } finally {
+    await client.close();
+    await server.close();
+  }
 });

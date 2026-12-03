@@ -177,6 +177,23 @@ test('MacCommandRunner translates macOS -1743, timeout, maxBuffer, ENOENT, and g
     }
   );
 
+  // -1744 Automation consent required
+  await assert.rejects(
+    () =>
+      makeRunner(
+        Object.assign(new Error('Command failed'), {
+          stderr: 'execution error: User consent required (-1744)',
+        })
+      ).runAppleScript('tell application "Calendar" to get name', [], { appName: 'Calendar' }),
+    (err: unknown) => {
+      assert.ok(err instanceof RunnerError);
+      assert.equal(err.code, 'PERMISSION_DENIED');
+      assert.match(err.userMessage, /Privacy & Security -> Automation/);
+      assert.match(err.userMessage, /Calendar/);
+      return true;
+    }
+  );
+
   // Timeout
   await assert.rejects(
     () =>
@@ -255,6 +272,9 @@ test('loadConfig keeps high-risk actions disabled by default and clamps timeouts
   assert.equal(nonTrue.allowSendMail, false);
   assert.equal(nonTrue.allowRunShortcuts, false);
   assert.equal(nonTrue.defaultTimeoutMs, 1_000);
+
+  const zeroTimeout = loadConfig({ MCP_MAC_TIMEOUT_MS: '0' });
+  assert.equal(zeroTimeout.defaultTimeoutMs, 15_000);
 
   const enabled = loadConfig({
     MCP_MAC_ALLOW_SEND_MAIL: 'true',

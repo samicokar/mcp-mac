@@ -53,33 +53,33 @@ for (const relPath of files) {
 
   if (relPath.startsWith('src/')) {
     if (relPath === 'src/runner.ts') {
-      if (/\b(execSync|spawn|spawnSync|fork)\b/.test(code)) {
-        errors.push(`TRAP-MM-1 violation: ${relPath} references forbidden child_process API (execSync/spawn/fork).`);
+      if (/\b(execSync|execFileSync|spawn|spawnSync|fork)\b/.test(code)) {
+        errors.push(`Safety check failed: ${relPath} references forbidden child_process API (execSync/execFileSync/spawn/fork).`);
       }
       if (/import\s*\{[^}]*\bexec\b[^}]*\}\s*from\s*['"](node:)?child_process['"]/s.test(code)) {
-        errors.push(`TRAP-MM-1 violation: ${relPath} imports child_process.exec.`);
+        errors.push(`Safety check failed: ${relPath} imports child_process.exec.`);
       }
-      if (/import\s*\*\s*as\s+\w+\s+from\s*['"](node:)?child_process['"]/s.test(code)) {
-        errors.push(`TRAP-MM-1 violation: ${relPath} uses namespace import of child_process; import execFile explicitly.`);
+      if (/import\s+(\*\s+as\s+)?\w+\s+from\s*['"](node:)?child_process['"]/s.test(code)) {
+        errors.push(`Safety check failed: ${relPath} uses default/namespace import of child_process; import execFile explicitly.`);
       }
       if (/\bshell\s*:/.test(code)) {
-        errors.push(`TRAP-MM-1 violation: ${relPath} sets 'shell:' option on execFile.`);
+        errors.push(`Safety check failed: ${relPath} sets 'shell:' option on execFile.`);
       }
     } else {
       if (/['"](node:)?child_process['"]/.test(code)) {
-        errors.push(`TRAP-MM-1 violation: ${relPath} references child_process outside src/runner.ts.`);
+        errors.push(`Safety check failed: ${relPath} references child_process outside src/runner.ts.`);
       }
     }
   } else if (relPath.startsWith('tests/')) {
     if (/['"](node:)?child_process['"]/.test(code)) {
-      errors.push(`TRAP-MM-2 violation: ${relPath} references child_process. Automated tests must use injected fixtures only.`);
+      errors.push(`Safety check failed: ${relPath} references child_process. Automated tests must use injected fixtures only.`);
     }
   }
 }
 
 if (errors.length > 0) {
   for (const err of errors) {
-    console.error(`BLOCKED (P7): ${err}`);
+    console.error(`BLOCKED: ${err}`);
   }
   process.exit(1);
 }

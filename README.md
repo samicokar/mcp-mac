@@ -2,80 +2,47 @@
 
 **Local-only macOS Model Context Protocol (MCP) server for Apple apps and Apple Shortcuts.**
 
-`mcp-mac` connects trusted AI assistants (Claude Desktop, Cursor, Antigravity, or any `stdio` MCP client) to 7 built-in macOS apps (**Finder, Mail, Contacts, Reminders, Notes, TextEdit, Calendar**) plus **Apple Shortcuts** — with zero shell execution, honest MCP safety annotations, opt-in safety locks on high-risk actions, and zero Full Disk Access required.
+> **Caution — Built with AI, Use Carefully:**
+> This is a personal learning project developed with AI. It connects AI assistants directly to your real macOS apps (Mail, Contacts, Notes, Reminders, Calendar, TextEdit, Finder, and Shortcuts). **Only use it with trusted AI clients, review every automation request before approving, and use at your own risk.**
 
-> **Note for macOS 27 (Golden Gate):** Apple ships its own built-in MCP servers for **Xcode** and **Safari**, so `mcp-mac` focuses strictly on your personal Apple productivity apps and Apple Shortcuts.
+`mcp-mac` itself makes zero network calls. *(Note: tool outputs are returned to your connected AI client, which may send them to a cloud AI provider; iCloud syncs new notes/reminders/events/drafts if enabled on your Mac; and unlocking Send Email or Run Shortcut allows those apps to perform network actions.)*
+
+> **macOS 27 note:** Apple ships built-in MCP servers for **Xcode** and **Safari**, so `mcp-mac` focuses only on your personal productivity apps and Apple Shortcuts.
 
 ---
 
-## Available Tools (25 total)
+## Tools (25 total)
 
-### Read-Only Tools (17) — `readOnlyHint: true`
-| App | Tool | What it does |
-|---|---|---|
-| **Finder** | `finder_get_selection` | Lists currently selected files/folders in Finder |
-| **Finder** | `finder_get_current_folder` | Returns the POSIX path of the frontmost Finder folder |
-| **Mail** | `mail_get_accounts` | Lists configured Mail account names |
-| **Mail** | `mail_get_inbox_count` | Returns unread message count in Mail inbox |
-| **Mail** | `mail_get_total_inbox_count` | Returns total message count in Mail inbox |
-| **Contacts** | `contacts_search_people` | Searches Contacts by name |
-| **Contacts** | `contacts_get_person_info` | Gets emails, phones, company, and job title for a person |
-| **Reminders** | `reminders_get_lists` | Lists all reminder lists with counts |
-| **Reminders** | `reminders_get_incomplete_reminders` | Lists incomplete reminders across all lists (default limit: 10) |
-| **Notes** | `notes_get_folders` | Lists all Notes folders with note counts |
-| **Notes** | `notes_get_recent_notes` | Lists recently modified notes (skips Recently Deleted) |
-| **Notes** | `notes_search_notes` | Searches notes by title and body (skips Recently Deleted and locked bodies) |
-| **TextEdit** | `textedit_get_documents` | Lists open TextEdit documents (does not launch TextEdit if closed) |
-| **Calendar** | `calendar_get_calendars` | Lists all calendars with event counts |
-| **Calendar** | `calendar_get_today_events` | Lists today's events across all calendars *(see note below)* |
-| **Calendar** | `calendar_get_upcoming_events` | Lists upcoming events for the next N days *(see note below)* |
-| **Shortcuts** | `shortcuts_list` | Lists Apple Shortcuts or shortcut folders |
+Every tool declares MCP safety annotations (`readOnlyHint`, `destructiveHint`, `openWorldHint`).
 
-*Calendar note:* AppleScript Calendar queries do not expand recurring series that started before the requested window.
-
-### Local Create / Draft Tools (6) — `readOnlyHint: false`, `destructiveHint: false`
-| App | Tool | What it does |
-|---|---|---|
-| **Notes** | `notes_create_note` | Creates a new note (uses your default folder if omitted) |
-| **Reminders** | `reminders_create_reminder` | Creates a reminder with optional all-day due date (`YYYY-MM-DD`) |
-| **Calendar** | `calendar_create_event` | Creates a calendar event in a writable calendar (`YYYY-MM-DD HH:MM`) |
-| **TextEdit** | `textedit_create_document` | Creates a new TextEdit document |
-| **Mail** | `mail_create_message` | Opens a visible email draft in Apple Mail (**does not send**) |
-| **Workflow** | `workflow_contact_to_textedit` | Looks up a contact and formats it into a new TextEdit document |
-
-### Opt-In Locked Action Tools (2) — `destructiveHint: true`, `openWorldHint: true`
-Both tools are **disabled by default** and refuse to run unless you explicitly turn them on in your MCP client config:
-
-| Tool | Required Env Flag | Extra Safety Guard |
-|---|---|---|
-| `mail_send_message` | `MCP_MAC_ALLOW_SEND_MAIL=true` | Only sends if **exactly one** open Mail draft matches exact case-sensitive `expected_subject`, sole `expected_to`, optional `expected_cc`, and zero BCC. |
-| `shortcuts_run` | `MCP_MAC_ALLOW_RUN_SHORTCUTS=true` | Runs only the named shortcut; blocks flag injection and binary output corruption. |
+- **Read-Only (17):**
+  - **Finder:** `finder_get_selection`, `finder_get_current_folder`
+  - **Mail:** `mail_get_accounts`, `mail_get_inbox_count`, `mail_get_total_inbox_count`
+  - **Contacts:** `contacts_search_people`, `contacts_get_person_info`
+  - **Reminders:** `reminders_get_lists`, `reminders_get_incomplete_reminders`
+  - **Notes:** `notes_get_folders`, `notes_get_recent_notes`, `notes_search_notes`
+  - **TextEdit:** `textedit_get_documents`
+  - **Calendar:** `calendar_get_calendars`, `calendar_get_today_events`, `calendar_get_upcoming_events` *(does not expand older recurring series)*
+  - **Shortcuts:** `shortcuts_list`
+- **Local Create / Draft (6):** `notes_create_note`, `reminders_create_reminder`, `calendar_create_event`, `textedit_create_document`, `mail_create_message` *(opens a draft; never sends)*, `workflow_contact_to_textedit`
+- **Opt-In Locked (2 — disabled by default):**
+  - `mail_send_message` — requires `MCP_MAC_ALLOW_SEND_MAIL=true` **and** an exact single-draft match (subject, sole To, optional CC, zero BCC).
+  - `shortcuts_run` — requires `MCP_MAC_ALLOW_RUN_SHORTCUTS=true`.
 
 ---
 
 ## Quick Start
 
-### Prerequisites
-- **macOS** (tested on macOS 27 Golden Gate)
-- **Node.js `>= 20`**
+**Requires:** macOS (tested on macOS 27 Golden Gate) and Node.js `>= 20`.
 
-### Install & Build
 ```bash
 npm install
-make check
-make test
+make check      # type-check, build dist/index.js, and run safety guards
+make test       # run zero-touch tests (never touches your real Mac apps)
+make smoke-ro   # optional: strictly read-only live check on your Mac
 ```
 
-- `make check` runs TypeScript type checking, builds `dist/index.js`, and verifies static safety rules (no shell `exec` in `src/`, no OS calls in tests).
-- `make test` runs all automated tests against **zero-touch fixtures** — it never touches your real Mail, Contacts, Finder, Notes, Reminders, Calendar, or Shortcuts.
-- `make smoke-ro` (optional, run manually by you) connects to the built server and runs a **strictly read-only** live check against your Mac apps.
-
----
-
-## Connect to an MCP Client
-
-Add `mcp-mac` to your MCP client's server configuration (Claude Desktop, Cursor, Antigravity, etc.):
-
+### MCP Client Config (Claude Desktop, Cursor, Antigravity, etc.)
 ```json
 {
   "mcpServers": {
@@ -90,28 +57,28 @@ Add `mcp-mac` to your MCP client's server configuration (Claude Desktop, Cursor,
   }
 }
 ```
-
-Optional environment variables:
-- `MCP_MAC_ALLOW_SEND_MAIL="true"` — unlocks `mail_send_message` (default: disabled).
-- `MCP_MAC_ALLOW_RUN_SHORTCUTS="true"` — unlocks `shortcuts_run` (default: disabled).
-- `MCP_MAC_TIMEOUT_MS="30000"` — default timeout in milliseconds (`1000`–`120000`, default `15000`).
+*(Optional: set `MCP_MAC_TIMEOUT_MS` between `1000` and `120000`; default `15000`.)*
 
 ---
 
-## macOS 27 Privacy & Permissions Guide
+## macOS 27 Privacy & Permissions
 
-- **Full Disk Access is NOT required.** Do not grant Full Disk Access to `mcp-mac`.
-- **Per-app Automation permissions:** The first time you ask an AI to use an app (for example, Mail or Calendar), macOS will prompt you to allow your AI client or Terminal to control that single app. You can review or revoke access anytime in **System Settings → Privacy & Security → Automation**.
-- **Apple Shortcuts permissions:** Individual shortcuts manage their own permissions inside the **Shortcuts app → select shortcut → Info (i) → Privacy**.
-- **If a popup is waiting:** Every tool has a built-in timeout and returns a plain-English explanation if macOS denies access (`-1743`) or waits on an approval prompt.
+macOS 27 enforces strict per-app privacy controls for AI and command-line tools:
+- **No Full Disk Access or Accessibility required by `mcp-mac`:** It never reads app databases directly on disk or simulates clicks/keystrokes — it only uses per-app Automation and Apple Shortcuts.
+- **Per-app Automation consent:** macOS prompts you individually the first time your AI client/Terminal accesses an app (and may re-prompt if you choose "Ask Every Time"). Manage anytime in **System Settings → Privacy & Security → Automation**.
+- **Apple Shortcuts consent:** Each shortcut manages its own privacy settings in **Shortcuts app → select shortcut → Info (i) → Privacy** and may show an interactive "Allow" dialog.
+- **No silent hangs:** Every call enforces a timeout and returns a plain-English error if macOS blocks access (`-1743`/`-1744`) or waits on a permission popup.
 
 ---
 
 ## Documentation
+- [Architecture](docs/ARCHITECTURE.md) — Modular layout, zero-shell execution, and testing model
+- [Historical Technical Lessons (v0.0.1)](docs/LESSONS-LEARNED.md) — Early AppleScript notes
 
-- [Architecture](docs/ARCHITECTURE.md) — System design, security boundaries, and testing model
-- [Historical AppleScript Lessons](docs/LESSONS-LEARNED.md) — Early AppleScript findings
+## Disclaimer
+
+This software is provided "as is," without warranty of any kind, express or implied, including but not limited to the warranties of merchantability, fitness for a particular purpose and non-infringement. The entire risk as to the quality and performance of the program is with you. In no event shall the author or copyright holders be liable for any claim, damages, or other liability, whether in an action of contract, tort or otherwise, arising from, out of or in connection with the software or the use or other dealings in the software. You assume all responsibility for the use of this software on your system, and you are accountable for any actions or consequences that arise from its use.
 
 ## License
 
-Licensed under the [MIT License](LICENSE.md). Copyright (c) Sami Cokar, 2025.
+Licensed under the [MIT License](LICENSE.md). Copyright (c) 2025 Sami Cokar.

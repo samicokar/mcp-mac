@@ -1,5 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
+import type { ServerConfig } from '../config.js';
 import { parseStrictDateTime, toComparableMinutes } from '../date-utils.js';
 import type { CommandRunner } from '../runner.js';
 import {
@@ -11,7 +12,7 @@ import {
   splitDelimitedRecords,
 } from '../tool-helpers.js';
 
-const CALENDAR_QUERY_TIMEOUT_MS = 30_000;
+const CALENDAR_QUERY_MIN_TIMEOUT_MS = 30_000;
 
 const CALENDAR_LIST_SCRIPT = `
 set calendarInfo to {}
@@ -36,7 +37,7 @@ return outText
 const CALENDAR_TODAY_EVENTS_SCRIPT = `
 set todayStart to (current date)
 set time of todayStart to 0
-set todayEnd to (current date)
+copy todayStart to todayEnd
 set time of todayEnd to 86399
 set todayEvents to {}
 tell application "Calendar"
@@ -47,7 +48,7 @@ tell application "Calendar"
     else
       set calName to (rawTitle as text)
     end if
-    set matchedEvents to (every event of aCal whose end date >= todayStart and start date <= todayEnd)
+    set matchedEvents to (every event of aCal whose end date > todayStart and start date <= todayEnd)
     repeat with anEvent in matchedEvents
       set rawSummary to summary of anEvent
       if rawSummary is missing value then
@@ -81,7 +82,7 @@ on run argv
       else
         set calName to (rawTitle as text)
       end if
-      set matchedEvents to (every event of aCal whose end date >= startDate and start date <= endDate)
+      set matchedEvents to (every event of aCal whose end date > startDate and start date < endDate)
       repeat with anEvent in matchedEvents
         set rawSummary to summary of anEvent
         if rawSummary is missing value then
@@ -183,7 +184,13 @@ on run argv
 end run
 `;
 
-export function registerCalendarReadTools(server: McpServer, runner: CommandRunner): void {
+export function registerCalendarReadTools(
+  server: McpServer,
+  runner: CommandRunner,
+  config: ServerConfig
+): void {
+  const timeoutMs = Math.max(config.defaultTimeoutMs, CALENDAR_QUERY_MIN_TIMEOUT_MS);
+
   server.registerTool(
     'calendar_get_calendars',
     {
@@ -195,7 +202,7 @@ export function registerCalendarReadTools(server: McpServer, runner: CommandRunn
       try {
         const { stdout } = await runner.runAppleScript(CALENDAR_LIST_SCRIPT, [], {
           appName: 'Calendar',
-          timeoutMs: CALENDAR_QUERY_TIMEOUT_MS,
+          timeoutMs,
         });
         const calendars = splitDelimitedRecords(stdout);
         if (calendars.length === 0) {
@@ -220,7 +227,7 @@ export function registerCalendarReadTools(server: McpServer, runner: CommandRunn
       try {
         const { stdout } = await runner.runAppleScript(CALENDAR_TODAY_EVENTS_SCRIPT, [], {
           appName: 'Calendar',
-          timeoutMs: CALENDAR_QUERY_TIMEOUT_MS,
+          timeoutMs,
         });
         const events = splitDelimitedRecords(stdout);
         if (events.length === 0) {
@@ -255,7 +262,7 @@ export function registerCalendarReadTools(server: McpServer, runner: CommandRunn
         const { stdout } = await runner.runAppleScript(
           CALENDAR_UPCOMING_EVENTS_SCRIPT,
           [String(days)],
-          { appName: 'Calendar', timeoutMs: CALENDAR_QUERY_TIMEOUT_MS }
+          { appName: 'Calendar', timeoutMs }
         );
         const events = splitDelimitedRecords(stdout);
         if (events.length === 0) {
@@ -269,7 +276,13 @@ export function registerCalendarReadTools(server: McpServer, runner: CommandRunn
   );
 }
 
-export function registerCalendarWriteTools(server: McpServer, runner: CommandRunner): void {
+export function registerCalendarWriteTools(
+  server: McpServer,
+  runner: CommandRunner,
+  config: ServerConfig
+): void {
+  const timeoutMs = Math.max(config.defaultTimeoutMs, CALENDAR_QUERY_MIN_TIMEOUT_MS);
+
   server.registerTool(
     'calendar_create_event',
     {
@@ -333,7 +346,7 @@ export function registerCalendarWriteTools(server: McpServer, runner: CommandRun
             String(end.hour),
             String(end.minute),
           ],
-          { appName: 'Calendar', timeoutMs: CALENDAR_QUERY_TIMEOUT_MS }
+          { appName: 'Calendar', timeoutMs }
         );
         const output = stdout.trim();
         if (output === 'NO_WRITABLE_CALENDAR') {
