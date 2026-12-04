@@ -1,7 +1,7 @@
 # mcp-mac Architecture
 
 **Updated:** 2026-12-04  
-**Stack:** TypeScript 5, Node.js `>=20` (ESM / `NodeNext`), `@modelcontextprotocol/server` v2, `zod` v4.
+**Stack:** TypeScript 5, Node.js `>=20` (ESM / `NodeNext`), `@modelcontextprotocol/server` v2, `zod` v4, `rrule`.
 
 ---
 
@@ -39,6 +39,7 @@ mcp-mac/
 │   ├── config.ts          # Opt-in safety flags & timeout clamping
 │   ├── tool-helpers.ts    # MCP annotation presets, okText/errText (isError: true), record splitting
 │   ├── date-utils.ts      # Strict calendar date/time parsing & validation
+│   ├── calendar-recurrence.ts # RFC 5545 RRULE expansion, excluded dates & chronological sorting
 │   └── tools/
 │       ├── finder.ts      # 2 read-only tools + 1 UI reveal tool (POSIX paths, Recents-safe)
 │       ├── mail.ts        # 5 read-only + 1 draft + 1 opt-in verified send
@@ -59,6 +60,7 @@ mcp-mac/
 │   ├── slice4-shortcuts.test.ts
 │   ├── slice6-v003-read-superpowers.test.ts
 │   ├── slice7-v22-follow-through.test.ts
+│   ├── slice8-v23-calendar-recurrence.test.ts
 │   └── run_tool.ts        # Manual single-tool CLI helper
 ├── Makefile               # Canonical commands: test, check, dev, smoke-ro
 └── docs/                  # Architecture and historical AppleScript lessons

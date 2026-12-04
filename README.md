@@ -22,7 +22,7 @@ Every tool declares MCP safety annotations (`readOnlyHint`, `destructiveHint`, `
   - **Reminders:** `reminders_get_lists`, `reminders_get_incomplete_reminders`
   - **Notes:** `notes_get_folders`, `notes_get_recent_notes`, `notes_search_notes`, `notes_get_note`
   - **TextEdit:** `textedit_get_documents`
-  - **Calendar:** `calendar_get_calendars`, `calendar_get_today_events`, `calendar_get_upcoming_events` *(does not expand older recurring series)*
+  - **Calendar:** `calendar_get_calendars`, `calendar_get_today_events`, `calendar_get_upcoming_events` *(expands recurring series and skips cancelled dates)*
   - **Shortcuts:** `shortcuts_list`
 - **Local Create / Update / UI Actions (8):** `notes_create_note`, `reminders_create_reminder`, `reminders_complete_reminder`, `calendar_create_event`, `textedit_create_document`, `mail_create_message` *(opens a draft; never sends)*, `workflow_contact_to_textedit`, `finder_reveal_file` *(highlights an existing file/folder in Finder; activates Finder without changing files)*
 - **Opt-In Locked (2 — disabled by default):**

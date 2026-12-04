@@ -4,7 +4,7 @@ import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import { loadConfig } from '../src/config.js';
 import { RunnerError, type CommandRunner, type RunOptions, type RunResult } from '../src/runner.js';
 import { createServer } from '../src/server.js';
-import { handleToolError, RECORD_SEPARATOR } from '../src/tool-helpers.js';
+import { FIELD_SEPARATOR, handleToolError, RECORD_SEPARATOR } from '../src/tool-helpers.js';
 import { normalizeFinderPath } from '../src/tools/finder.js';
 
 interface RecordedCall {
@@ -314,7 +314,14 @@ test('Reminders, Notes, TextEdit, and Calendar read tools split delimited record
       if (script.includes('application "Calendar"') && script.includes('count of events')) {
         return { stdout: `Home: 4 events${RECORD_SEPARATOR}Work: 9 events`, stderr: '' };
       }
-      return { stdout: `Standup (Work) - 9:00 AM${RECORD_SEPARATOR}Dentist (Home) - 2:00 PM`, stderr: '' };
+      return {
+        stdout: [
+          ['WINDOW', '2026-12-04 00:00:00', '2026-12-18 00:00:00'].join(FIELD_SEPARATOR),
+          ['EVENT', 'uid-1', 'Work', 'Standup', '2026-12-04 09:00:00', '2026-12-04 09:30:00', '0', '', ''].join(FIELD_SEPARATOR),
+          ['EVENT', 'uid-2', 'Home', 'Dentist', '2026-12-04 14:00:00', '2026-12-04 15:00:00', '0', '', ''].join(FIELD_SEPARATOR),
+        ].join(RECORD_SEPARATOR),
+        stderr: '',
+      };
     },
     async (client, calls) => {
       const rLists = await client.callTool({ name: 'reminders_get_lists', arguments: {} });
@@ -356,20 +363,19 @@ test('Reminders, Notes, TextEdit, and Calendar read tools split delimited record
       assert.equal(getText(cList), 'Calendars (2):\nHome: 4 events\nWork: 9 events');
 
       const cToday = await client.callTool({ name: 'calendar_get_today_events', arguments: {} });
-      assert.equal(getText(cToday), "Today's Events (2):\nStandup (Work) - 9:00 AM\nDentist (Home) - 2:00 PM");
-      const todayCall = calls.find((c) => c.script.includes('set todayEvents to {}'));
-      assert.ok(todayCall);
-      assert.match(todayCall.script, /copy todayStart to todayEnd/);
-      assert.match(todayCall.script, /end date > todayStart and start date <= todayEnd/);
+      assert.equal(
+        getText(cToday),
+        "Today's Events (2):\nStandup (Work) - 2026-12-04 09:00-09:30\nDentist (Home) - 2026-12-04 14:00-15:00"
+      );
 
       const cUpcoming = await client.callTool({
         name: 'calendar_get_upcoming_events',
         arguments: { days: 14 },
       });
-      assert.equal(getText(cUpcoming), 'Upcoming Events (next 14 days):\nStandup (Work) - 9:00 AM\nDentist (Home) - 2:00 PM');
-      const upcomingCall = calls.find((c) => c.script.includes('set upcomingEvents to {}'));
-      assert.ok(upcomingCall);
-      assert.match(upcomingCall.script, /end date > startDate and start date < endDate/);
+      assert.equal(
+        getText(cUpcoming),
+        'Upcoming Events (next 14 days, 2):\nStandup (Work) - 2026-12-04 09:00-09:30\nDentist (Home) - 2026-12-04 14:00-15:00'
+      );
 
       // Upper/lower Zod bounds rejected without calling runner
       const countBefore = calls.length;

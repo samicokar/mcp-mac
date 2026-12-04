@@ -19,6 +19,7 @@ const READ_ONLY_SMOKE_CHECKS: ReadonlyArray<{ name: string; args: Record<string,
   { name: 'notes_get_folders', args: {} },
   { name: 'textedit_get_documents', args: {} },
   { name: 'calendar_get_calendars', args: {} },
+  { name: 'calendar_get_today_events', args: {} },
   { name: 'shortcuts_list', args: {} },
 ];
 

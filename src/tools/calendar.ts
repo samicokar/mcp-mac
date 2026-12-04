@@ -1,5 +1,10 @@
 import type { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
+import {
+  expandAndSortCalendarEvents,
+  formatDisplayEvent,
+  parseStructuredCalendarOutput,
+} from '../calendar-recurrence.js';
 import type { ServerConfig } from '../config.js';
 import { parseStrictDateTime, toComparableMinutes } from '../date-utils.js';
 import type { CommandRunner } from '../runner.js';
@@ -34,69 +39,129 @@ set AppleScript's text item delimiters to ""
 return outText
 `;
 
-const CALENDAR_TODAY_EVENTS_SCRIPT = `
-set todayStart to (current date)
-set time of todayStart to 0
-copy todayStart to todayEnd
-set time of todayEnd to 86399
-set todayEvents to {}
-tell application "Calendar"
-  repeat with aCal in calendars
-    set rawTitle to name of aCal
-    if rawTitle is missing value then
-      set calName to "(Untitled Calendar)"
-    else
-      set calName to (rawTitle as text)
-    end if
-    set matchedEvents to (every event of aCal whose end date > todayStart and start date <= todayEnd)
-    repeat with anEvent in matchedEvents
-      set rawSummary to summary of anEvent
-      if rawSummary is missing value then
-        set eventSummary to "(Untitled Event)"
-      else
-        set eventSummary to (rawSummary as text)
-      end if
-      set eventTime to (start date of anEvent as string)
-      set end of todayEvents to (eventSummary & " (" & calName & ") - " & eventTime)
-    end repeat
-  end repeat
-end tell
-set AppleScript's text item delimiters to (character id 30)
-set outText to todayEvents as text
-set AppleScript's text item delimiters to ""
-return outText
-`;
+const CALENDAR_WINDOW_EVENTS_SCRIPT = `
+on pad2(n)
+  if n < 10 then return "0" & (n as text)
+  return (n as text)
+end pad2
 
-const CALENDAR_UPCOMING_EVENTS_SCRIPT = `
+on formatLocalDate(d)
+  set y to year of d
+  set m to (month of d) as integer
+  set dy to day of d
+  set t to time of d
+  set hh to t div 3600
+  set mm to (t mod 3600) div 60
+  set ss to t mod 60
+  return (y as text) & "-" & my pad2(m) & "-" & my pad2(dy) & " " & my pad2(hh) & ":" & my pad2(mm) & ":" & my pad2(ss)
+end formatLocalDate
+
+on cleanField(rawVal)
+  set s to (rawVal as text)
+  repeat with badChar in {character id 30, character id 31, return, linefeed}
+    set AppleScript's text item delimiters to (contents of badChar)
+    set parts to text items of s
+    set AppleScript's text item delimiters to " "
+    set s to parts as text
+  end repeat
+  set AppleScript's text item delimiters to ""
+  return s
+end cleanField
+
 on run argv
   set numDays to (item 1 of argv) as integer
-  set startDate to (current date)
-  set time of startDate to 0
-  set endDate to startDate + (numDays * 24 * 60 * 60)
-  set upcomingEvents to {}
+  set windowStart to (current date)
+  set time of windowStart to 0
+  -- Advance by calendar days via midnight + seconds, then normalize time to 0 for DST safety
+  set windowEnd to windowStart + (numDays * 24 * 60 * 60) + 43200
+  set time of windowEnd to 0
+
+  set rawEvents to {}
   tell application "Calendar"
-    repeat with aCal in calendars
-      set rawTitle to name of aCal
-      if rawTitle is missing value then
-        set calName to "(Untitled Calendar)"
-      else
-        set calName to (rawTitle as text)
-      end if
-      set matchedEvents to (every event of aCal whose end date > startDate and start date < endDate)
-      repeat with anEvent in matchedEvents
-        set rawSummary to summary of anEvent
-        if rawSummary is missing value then
-          set eventSummary to "(Untitled Event)"
-        else
-          set eventSummary to (rawSummary as text)
-        end if
-        set eventTime to (start date of anEvent as string)
-        set end of upcomingEvents to (eventSummary & " (" & calName & ") - " & eventTime)
+    repeat with i from 1 to count of calendars
+      set aCal to item i of calendars
+      set calName to "(Untitled Calendar)"
+      try
+        set rawName to name of aCal
+        if rawName is not missing value then set calName to (rawName as text)
+      end try
+
+      set combinedEvents to {}
+      try
+        set windowMatches to (every event of aCal whose end date >= windowStart and start date < windowEnd)
+        set combinedEvents to combinedEvents & windowMatches
+      end try
+      try
+        -- Guard against missing value (Apple Calendar returns missing value, not "", for non-recurring events)
+        set recurringMatches to (every event of aCal whose recurrence is not missing value and recurrence is not "" and start date < windowEnd)
+        set combinedEvents to combinedEvents & recurringMatches
+      end try
+
+      repeat with j from 1 to count of combinedEvents
+        try
+          set anEvent to item j of combinedEvents
+          set evUid to ""
+          try
+            set rawUid to uid of anEvent
+            if rawUid is not missing value then set evUid to (rawUid as text)
+          end try
+          set evSummary to "(Untitled Event)"
+          try
+            set rawSummary to summary of anEvent
+            if rawSummary is not missing value and (rawSummary as text) is not "" then set evSummary to (rawSummary as text)
+          end try
+          set evStart to start date of anEvent
+          set evEnd to end date of anEvent
+          set evAllDay to false
+          try
+            set evAllDay to (allday event of anEvent)
+          end try
+          set evRecurrence to ""
+          try
+            set rawRec to recurrence of anEvent
+            if rawRec is not missing value then set evRecurrence to (rawRec as text)
+          end try
+          set evExcluded to {}
+          if evRecurrence is not "" then
+            try
+              set rawEx to excluded dates of anEvent
+              if rawEx is not missing value then set evExcluded to rawEx
+            end try
+          end if
+          set end of rawEvents to {evUid, calName, evSummary, evStart, evEnd, evAllDay, evRecurrence, evExcluded}
+        end try
       end repeat
     end repeat
   end tell
+
+  set fieldSep to (character id 31)
+  set outRecords to {"WINDOW" & fieldSep & my formatLocalDate(windowStart) & fieldSep & my formatLocalDate(windowEnd)}
+
+  repeat with i from 1 to count of rawEvents
+    set ev to item i of rawEvents
+    set allDayFlag to "0"
+    if (item 6 of ev) is true then set allDayFlag to "1"
+
+    set exFormatted to {}
+    set exList to item 8 of ev
+    repeat with k from 1 to count of exList
+      try
+        set end of exFormatted to my formatLocalDate(contents of (item k of exList))
+      end try
+    end repeat
+    set AppleScript's text item delimiters to ","
+    set exStr to exFormatted as text
+    set AppleScript's text item delimiters to ""
+
+    set rowFields to {"EVENT", my cleanField(item 1 of ev), my cleanField(item 2 of ev), my cleanField(item 3 of ev), my formatLocalDate(item 4 of ev), my formatLocalDate(item 5 of ev), allDayFlag, my cleanField(item 7 of ev), exStr}
+    set AppleScript's text item delimiters to fieldSep
+    set rowText to rowFields as text
+    set AppleScript's text item delimiters to ""
+    set end of outRecords to rowText
+  end repeat
+
   set AppleScript's text item delimiters to (character id 30)
-  set outText to upcomingEvents as text
+  set outText to outRecords as text
   set AppleScript's text item delimiters to ""
   return outText
 end run
@@ -220,20 +285,31 @@ export function registerCalendarReadTools(
     {
       title: "Get Today's Calendar Events",
       description:
-        "Get today's events across all calendars (note: AppleScript Calendar queries do not expand recurring series started before today)",
+        "Get today's events across all calendars, including recurring events (with cancelled dates excluded) sorted chronologically",
       annotations: readOnlyAnnotations("Get Today's Calendar Events"),
     },
     async () => {
       try {
-        const { stdout } = await runner.runAppleScript(CALENDAR_TODAY_EVENTS_SCRIPT, [], {
+        const { stdout } = await runner.runAppleScript(CALENDAR_WINDOW_EVENTS_SCRIPT, ['1'], {
           appName: 'Calendar',
           timeoutMs,
         });
-        const events = splitDelimitedRecords(stdout);
-        if (events.length === 0) {
+        if (!stdout.trim()) {
           return okText('No events scheduled for today');
         }
-        return okText(`Today's Events (${events.length}):\n${events.join('\n')}`);
+        const { window, events: rawEvents } = parseStructuredCalendarOutput(stdout);
+        if (!window) {
+          return errText('Unexpected response from Calendar while reading today\'s events.');
+        }
+        if (rawEvents.length === 0) {
+          return okText('No events scheduled for today');
+        }
+        const expanded = expandAndSortCalendarEvents(rawEvents, window);
+        if (expanded.length === 0) {
+          return okText('No events scheduled for today');
+        }
+        const lines = expanded.map(formatDisplayEvent);
+        return okText(`Today's Events (${lines.length}):\n${lines.join('\n')}`);
       } catch (error) {
         return handleToolError(error, "Error getting today's events");
       }
@@ -245,7 +321,7 @@ export function registerCalendarReadTools(
     {
       title: 'Get Upcoming Calendar Events',
       description:
-        'Get upcoming events across all calendars within a number of days (note: AppleScript Calendar queries do not expand recurring series started earlier)',
+        'Get upcoming events across all calendars within a number of days, including recurring events (with cancelled dates excluded) sorted chronologically',
       inputSchema: z.object({
         days: z
           .number()
@@ -260,15 +336,26 @@ export function registerCalendarReadTools(
     async ({ days = 7 }) => {
       try {
         const { stdout } = await runner.runAppleScript(
-          CALENDAR_UPCOMING_EVENTS_SCRIPT,
+          CALENDAR_WINDOW_EVENTS_SCRIPT,
           [String(days)],
           { appName: 'Calendar', timeoutMs }
         );
-        const events = splitDelimitedRecords(stdout);
-        if (events.length === 0) {
+        if (!stdout.trim()) {
           return okText(`No events scheduled in the next ${days} days`);
         }
-        return okText(`Upcoming Events (next ${days} days):\n${events.join('\n')}`);
+        const { window, events: rawEvents } = parseStructuredCalendarOutput(stdout);
+        if (!window) {
+          return errText(`Unexpected response from Calendar while reading upcoming events (next ${days} days).`);
+        }
+        if (rawEvents.length === 0) {
+          return okText(`No events scheduled in the next ${days} days`);
+        }
+        const expanded = expandAndSortCalendarEvents(rawEvents, window);
+        if (expanded.length === 0) {
+          return okText(`No events scheduled in the next ${days} days`);
+        }
+        const lines = expanded.map(formatDisplayEvent);
+        return okText(`Upcoming Events (next ${days} days, ${lines.length}):\n${lines.join('\n')}`);
       } catch (error) {
         return handleToolError(error, 'Error getting upcoming events');
       }
