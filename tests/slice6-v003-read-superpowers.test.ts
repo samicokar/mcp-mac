@@ -69,13 +69,13 @@ function extractTellBlocks(script: string): string[] {
   return blocks;
 }
 
-test('v0.0.3 brings server to exact 28 tools with strict readOnlyHint on the 3 new tools', async () => {
+test('v2.1 registers all 3 read-only superpower tools with strict readOnlyHint', async () => {
   await withMockServer(
     () => ({ stdout: '', stderr: '' }),
     async (client) => {
       const { tools } = await client.listTools();
       const byName = new Map(tools.map((t) => [t.name, t]));
-      assert.equal(tools.length, 28);
+      assert.ok(tools.length >= 28);
       assert.equal(byName.has('discover_apps'), false);
 
       for (const name of ['notes_get_note', 'mail_get_recent_messages', 'mail_search_messages']) {

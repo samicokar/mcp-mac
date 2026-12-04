@@ -11,7 +11,7 @@
 
 ---
 
-## Tools (28 total)
+## Tools (30 total)
 
 Every tool declares MCP safety annotations (`readOnlyHint`, `destructiveHint`, `openWorldHint`).
 
@@ -24,7 +24,7 @@ Every tool declares MCP safety annotations (`readOnlyHint`, `destructiveHint`, `
   - **TextEdit:** `textedit_get_documents`
   - **Calendar:** `calendar_get_calendars`, `calendar_get_today_events`, `calendar_get_upcoming_events` *(does not expand older recurring series)*
   - **Shortcuts:** `shortcuts_list`
-- **Local Create / Draft (6):** `notes_create_note`, `reminders_create_reminder`, `calendar_create_event`, `textedit_create_document`, `mail_create_message` *(opens a draft; never sends)*, `workflow_contact_to_textedit`
+- **Local Create / Update / UI Actions (8):** `notes_create_note`, `reminders_create_reminder`, `reminders_complete_reminder`, `calendar_create_event`, `textedit_create_document`, `mail_create_message` *(opens a draft; never sends)*, `workflow_contact_to_textedit`, `finder_reveal_file` *(highlights an existing file/folder in Finder; activates Finder without changing files)*
 - **Opt-In Locked (2 — disabled by default):**
   - `mail_send_message` — requires `MCP_MAC_ALLOW_SEND_MAIL=true` **and** an exact single-draft match (subject, sole To, optional CC, zero BCC).
   - `shortcuts_run` — requires `MCP_MAC_ALLOW_RUN_SHORTCUTS=true`.

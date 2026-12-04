@@ -1,6 +1,6 @@
 # mcp-mac Architecture
 
-**Updated:** 2026-12-02  
+**Updated:** 2026-12-04  
 **Stack:** TypeScript 5, Node.js `>=20` (ESM / `NodeNext`), `@modelcontextprotocol/server` v2, `zod` v4.
 
 ---
@@ -14,7 +14,7 @@ MCP Client (Claude Desktop, Cursor, Antigravity, etc.)
 src/index.ts          (thin stdio entry point via serveStdio + SIGINT/SIGTERM cleanup)
     │
     ▼
-src/server.ts         (createServer(runner, config) factory — 28 tools across 9 modules)
+src/server.ts         (createServer(runner, config) factory — 30 tools across 9 modules)
     │
     ▼
 src/tools/*.ts        (Zod input validation + MCP safety annotations + output formatting)
@@ -34,16 +34,16 @@ src/runner.ts         (CommandRunner interface -> MacCommandRunner using execFil
 mcp-mac/
 ├── src/
 │   ├── index.ts           # Executable stdio entry point (dist/index.js)
-│   ├── server.ts          # McpServer factory registering all 28 tools
+│   ├── server.ts          # McpServer factory registering all 30 tools
 │   ├── runner.ts          # CommandRunner interface + execFile-only MacCommandRunner
 │   ├── config.ts          # Opt-in safety flags & timeout clamping
 │   ├── tool-helpers.ts    # MCP annotation presets, okText/errText (isError: true), record splitting
 │   ├── date-utils.ts      # Strict calendar date/time parsing & validation
 │   └── tools/
-│       ├── finder.ts      # 2 read-only tools (POSIX paths, Recents-safe)
+│       ├── finder.ts      # 2 read-only tools + 1 UI reveal tool (POSIX paths, Recents-safe)
 │       ├── mail.ts        # 5 read-only + 1 draft + 1 opt-in verified send
 │       ├── contacts.ts    # 2 read-only tools (+ exported fetchContactInfo helper)
-│       ├── reminders.ts   # 2 read-only + 1 create (allday due date, default list)
+│       ├── reminders.ts   # 2 read-only + 1 create + 1 exact-match complete
 │       ├── notes.ts       # 4 read-only (list/search/read, skips locked/deleted) + 1 HTML-escaped create
 │       ├── textedit.ts    # 1 read-only (non-launching) + 1 create (+ exported helper)
 │       ├── calendar.ts    # 3 read-only + 1 writable-calendar create
@@ -58,6 +58,7 @@ mcp-mac/
 │   ├── slice3-write-tools.test.ts
 │   ├── slice4-shortcuts.test.ts
 │   ├── slice6-v003-read-superpowers.test.ts
+│   ├── slice7-v22-follow-through.test.ts
 │   └── run_tool.ts        # Manual single-tool CLI helper
 ├── Makefile               # Canonical commands: test, check, dev, smoke-ro
 └── docs/                  # Architecture and historical AppleScript lessons

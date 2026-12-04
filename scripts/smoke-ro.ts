@@ -44,8 +44,8 @@ async function main(): Promise<void> {
     const byName = new Map(tools.map((t) => [t.name, t]));
     console.log(`Server reported ${tools.length} tools.`);
 
-    if (tools.length !== 28) {
-      console.error(`FAIL: expected 28 tools, got ${tools.length}`);
+    if (tools.length !== 30) {
+      console.error(`FAIL: expected 30 tools, got ${tools.length}`);
       process.exitCode = 1;
     }
     if (byName.has('discover_apps')) {

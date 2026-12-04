@@ -1,6 +1,8 @@
 import type { McpServer } from '@modelcontextprotocol/server';
+import { z } from 'zod';
 import type { CommandRunner } from '../runner.js';
 import {
+  errText,
   handleToolError,
   okText,
   readOnlyAnnotations,
@@ -65,6 +67,46 @@ if targetAlias is missing value then
 end if
 return POSIX path of targetAlias
 `;
+
+const FINDER_REVEAL_SCRIPT = `
+on run argv
+  set targetPosixPath to item 1 of argv
+  set targetAlias to missing value
+  try
+    set targetAlias to (POSIX file targetPosixPath) as alias
+  on error errMsg number errNum
+    -- Only treat genuine missing-file codes (-43 fnfErr, -1728 errAENoSuchObject, -35 nsvErr) as NOT_FOUND;
+    -- propagate TCC / permission errors (-5000, -54, Operation not permitted) to runner error classifier
+    if errNum is -43 or errNum is -1728 or errNum is -35 then
+      return "NOT_FOUND"
+    end if
+    error errMsg number errNum
+  end try
+
+  tell application "Finder"
+    reveal targetAlias
+    activate
+  end tell
+  return "REVEALED:" & (POSIX path of targetAlias)
+end run
+`;
+
+export function validateAbsolutePosixPath(rawPath: string): string | null {
+  if (/[\0\r\n]/.test(rawPath)) {
+    return 'Path cannot contain NUL characters or line breaks.';
+  }
+  if (!rawPath.startsWith('/')) {
+    return 'Path must be an absolute POSIX path starting with "/".';
+  }
+  if (rawPath === '/') {
+    return 'Specify a file or folder path rather than root "/".';
+  }
+  const segments = rawPath.split('/');
+  if (segments.includes('..')) {
+    return 'Path cannot contain parent-directory traversal ("..").';
+  }
+  return null;
+}
 
 export function normalizeFinderPath(rawEntry: string): string {
   const cleaned = rawEntry.trim();
@@ -138,6 +180,52 @@ export function registerFinderReadTools(server: McpServer, runner: CommandRunner
         return okText(`Current folder: ${folderPath}`);
       } catch (error) {
         return handleToolError(error, 'Error getting current Finder folder');
+      }
+    }
+  );
+
+  server.registerTool(
+    'finder_reveal_file',
+    {
+      title: 'Reveal File in Finder',
+      description:
+        'Highlight and reveal an existing file or folder in Finder without modifying or opening it (activates Finder, updates Finder selection, and follows symlinks)',
+      inputSchema: z.object({
+        path: z
+          .string()
+          .min(1)
+          .max(2000)
+          .describe('Absolute POSIX path of an existing file or folder to reveal (e.g. "/Users/example/Documents/file.txt")'),
+      }),
+      annotations: {
+        title: 'Reveal File in Finder',
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+    },
+    async ({ path: targetPath }) => {
+      const validationError = validateAbsolutePosixPath(targetPath);
+      if (validationError) {
+        return errText(`Invalid path "${targetPath}": ${validationError}`);
+      }
+
+      try {
+        const { stdout } = await runner.runAppleScript(FINDER_REVEAL_SCRIPT, [targetPath], {
+          appName: 'Finder',
+        });
+        const output = stdout.replace(/\r?\n$/, '');
+        if (output === 'NOT_FOUND') {
+          return errText(`File or folder not found at "${targetPath}".`);
+        }
+        if (output.startsWith('REVEALED:')) {
+          const resolved = output.slice('REVEALED:'.length) || targetPath;
+          return okText(`Revealed in Finder: ${resolved}`);
+        }
+        return errText(`Unexpected response from Finder when revealing "${targetPath}": "${output}"`);
+      } catch (error) {
+        return handleToolError(error, `Error revealing "${targetPath}" in Finder`);
       }
     }
   );

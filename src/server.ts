@@ -48,7 +48,7 @@ export function createServer(
   registerTextEditReadTools(server, runner);
   registerCalendarReadTools(server, runner, config);
 
-  // Slice 3: 7 Write / Action Apple App tools
+  // Slice 3 + v2.2: 8 Local Write / Action Apple App tools
   registerNotesWriteTools(server, runner);
   registerRemindersWriteTools(server, runner);
   registerCalendarWriteTools(server, runner, config);
