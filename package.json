@@ -1,6 +1,6 @@
 {
   "name": "mcp-mac",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "description": "Local macOS MCP Server for Apple Apps and Shortcuts",
   "type": "module",
   "main": "dist/index.js",
