@@ -14,6 +14,7 @@ const READ_ONLY_SMOKE_CHECKS: ReadonlyArray<{ name: string; args: Record<string,
   { name: 'finder_get_selection', args: {} },
   { name: 'mail_get_accounts', args: {} },
   { name: 'mail_get_inbox_count', args: {} },
+  { name: 'mail_get_recent_messages', args: { limit: 3 } },
   { name: 'reminders_get_lists', args: {} },
   { name: 'notes_get_folders', args: {} },
   { name: 'textedit_get_documents', args: {} },
@@ -43,8 +44,8 @@ async function main(): Promise<void> {
     const byName = new Map(tools.map((t) => [t.name, t]));
     console.log(`Server reported ${tools.length} tools.`);
 
-    if (tools.length !== 25) {
-      console.error(`FAIL: expected 25 tools, got ${tools.length}`);
+    if (tools.length !== 28) {
+      console.error(`FAIL: expected 28 tools, got ${tools.length}`);
       process.exitCode = 1;
     }
     if (byName.has('discover_apps')) {

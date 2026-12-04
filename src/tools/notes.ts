@@ -3,6 +3,8 @@ import { z } from 'zod';
 import type { ServerConfig } from '../config.js';
 import type { CommandRunner } from '../runner.js';
 import {
+  errText,
+  FIELD_SEPARATOR,
   handleToolError,
   localWriteAnnotations,
   okText,
@@ -11,6 +13,7 @@ import {
 } from '../tool-helpers.js';
 
 const NOTES_SEARCH_MIN_TIMEOUT_MS = 30_000;
+const DEFAULT_NOTE_MAX_CHARS = 10_000;
 
 const NOTES_FOLDERS_SCRIPT = `
 set folderInfo to {}
@@ -127,6 +130,122 @@ on run argv
   set outText to matchingNotes as text
   set AppleScript's text item delimiters to ""
   return outText
+end run
+`;
+
+const NOTES_GET_NOTE_SCRIPT = `
+on run argv
+  set targetTitle to item 1 of argv
+  set targetFolderName to item 2 of argv
+  set maxChars to (item 3 of argv) as integer
+  set matchCount to 0
+  set matchedFolders to {}
+  set noteName to ""
+  set noteFolder to ""
+  set noteModDate to ""
+  set noteBody to ""
+  set wasTruncated to false
+  set isLocked to false
+  set readFailed to false
+
+  tell application "Notes"
+    -- Single Apple Event filter by name avoids O(N) IPC storm across large libraries
+    if targetFolderName is not "" then
+      try
+        set searchFolder to folder targetFolderName of default account
+      on error
+        set searchFolder to folder targetFolderName
+      end try
+      set candidateNotes to (every note of searchFolder whose name is targetTitle)
+    else
+      set candidateNotes to (every note whose name is targetTitle)
+    end if
+
+    set totalCandidates to count of candidateNotes
+    repeat with i from 1 to totalCandidates
+      set aNote to item i of candidateNotes
+      set curFolder to ""
+      set folderKnown to false
+      try
+        set rawFolder to name of container of aNote
+        if rawFolder is not missing value then
+          set curFolder to (rawFolder as text)
+          set folderKnown to true
+        end if
+      end try
+
+      -- Fail closed: skip Recently Deleted or notes whose folder cannot be verified
+      if folderKnown and curFolder is not "Recently Deleted" then
+        set curName to ""
+        try
+          set rawName to name of aNote
+          if rawName is not missing value then set curName to (rawName as text)
+        end try
+
+        set exactMatch to false
+        considering case
+          if curName is targetTitle then set exactMatch to true
+        end considering
+
+        if exactMatch then
+          set matchCount to matchCount + 1
+          set end of matchedFolders to curFolder
+          if matchCount is 1 then
+            set noteName to curName
+            set noteFolder to curFolder
+            try
+              set modDate to modification date of aNote
+              if modDate is not missing value then set noteModDate to (modDate as string)
+            end try
+            try
+              set isLocked to (password protected of aNote)
+            on error
+              set readFailed to true
+            end try
+            if (not readFailed) and (not isLocked) then
+              try
+                set rawBody to plaintext of aNote
+                if rawBody is missing value then
+                  set noteBody to ""
+                else
+                  set fullBody to (rawBody as text)
+                  if (count of fullBody) > maxChars then
+                    set noteBody to text 1 thru maxChars of fullBody
+                    set wasTruncated to true
+                  else
+                    set noteBody to fullBody
+                  end if
+                end if
+              on error
+                set readFailed to true
+              end try
+            end if
+          end if
+        end if
+      end if
+    end repeat
+  end tell
+
+  if matchCount is 0 then
+    return "NOT_FOUND"
+  end if
+  if matchCount > 1 then
+    set AppleScript's text item delimiters to ", "
+    set folderSummary to matchedFolders as text
+    set AppleScript's text item delimiters to ""
+    return "MULTIPLE_MATCHES:" & matchCount & ":" & folderSummary
+  end if
+  if isLocked then
+    return "LOCKED:" & noteFolder
+  end if
+  if readFailed then
+    return "READ_ERROR:" & noteFolder
+  end if
+
+  set truncFlag to "0"
+  if wasTruncated then set truncFlag to "1"
+  set fieldSep to (character id 31)
+  return "OK" & fieldSep & noteName & fieldSep & noteFolder & fieldSep & noteModDate & fieldSep & truncFlag & fieldSep & noteBody
 end run
 `;
 
@@ -274,6 +393,110 @@ export function registerNotesReadTools(
         return okText(`Notes matching "${query}" (${notes.length}):\n${notes.join('\n')}`);
       } catch (error) {
         return handleToolError(error, 'Error searching notes');
+      }
+    }
+  );
+
+  server.registerTool(
+    'notes_get_note',
+    {
+      title: 'Read Note Content',
+      description:
+        'Read the plain-text content of a specific Apple Note by exact title (skips Recently Deleted and locked notes)',
+      inputSchema: z.object({
+        title: z.string().trim().min(1).max(300).describe('Exact title of the note to read'),
+        folder: z
+          .string()
+          .trim()
+          .min(1)
+          .max(200)
+          .optional()
+          .describe('Optional folder name to narrow the lookup'),
+        max_chars: z
+          .number()
+          .int()
+          .min(100)
+          .max(50_000)
+          .optional()
+          .describe('Maximum body characters to return (default: 10000, max: 50000)'),
+      }),
+      annotations: readOnlyAnnotations('Read Note Content'),
+    },
+    async ({ title, folder = '', max_chars = DEFAULT_NOTE_MAX_CHARS }) => {
+      if (folder.toLowerCase() === 'recently deleted') {
+        return errText('Refused to read from "Recently Deleted". Move the note out of Recently Deleted first.');
+      }
+
+      try {
+        const { stdout } = await runner.runAppleScript(
+          NOTES_GET_NOTE_SCRIPT,
+          [title, folder, String(max_chars)],
+          {
+            appName: 'Notes',
+            timeoutMs: Math.max(config.defaultTimeoutMs, NOTES_SEARCH_MIN_TIMEOUT_MS),
+          }
+        );
+
+        const stripped = stdout.replace(/\r?\n$/, '');
+        const trimmed = stripped.trim();
+        if (trimmed === 'NOT_FOUND') {
+          return okText(
+            folder
+              ? `No note titled "${title}" found in folder "${folder}"`
+              : `No note titled "${title}" found`
+          );
+        }
+        if (trimmed.startsWith('MULTIPLE_MATCHES:')) {
+          const rest = trimmed.slice('MULTIPLE_MATCHES:'.length);
+          const sepIdx = rest.indexOf(':');
+          const count = sepIdx >= 0 ? rest.slice(0, sepIdx) : rest;
+          const folderList = (sepIdx >= 0 ? rest.slice(sepIdx + 1) : '')
+            .split(', ')
+            .map((f) => f.trim())
+            .filter((f) => f.length > 0);
+          const uniqueFolders = new Set(folderList);
+          const foldersDisplay = folderList.length > 0 ? folderList.join(', ') : 'unknown';
+          const hint =
+            folder || uniqueFolders.size <= 1
+              ? 'Multiple notes in the same folder share this exact title — rename one in Apple Notes to disambiguate.'
+              : 'Specify the "folder" parameter to choose one.';
+          return errText(`Found ${count} notes titled "${title}" (folders: ${foldersDisplay}). ${hint}`);
+        }
+        if (trimmed.startsWith('LOCKED:')) {
+          const lockedFolder = trimmed.slice('LOCKED:'.length) || folder || 'Notes';
+          return errText(
+            `Note "${title}" in folder "${lockedFolder}" is password-protected (locked) in Apple Notes and cannot be read.`
+          );
+        }
+        if (trimmed.startsWith('READ_ERROR:')) {
+          const errFolder = trimmed.slice('READ_ERROR:'.length) || folder || 'Notes';
+          return errText(
+            `Apple Notes could not read the body of "${title}" in folder "${errFolder}" (it may be locked or not yet downloaded from iCloud).`
+          );
+        }
+        if (!stripped.startsWith(`OK${FIELD_SEPARATOR}`)) {
+          return errText(`Unexpected response from Notes when reading "${title}".`);
+        }
+
+        const payload = stripped.slice(`OK${FIELD_SEPARATOR}`.length);
+        const parts = payload.split(FIELD_SEPARATOR);
+        const noteName = parts[0] ?? title;
+        const noteFolder = parts[1] || 'Notes';
+        const noteModDate = parts[2] || 'unknown';
+        const scriptTruncated = parts[3] === '1';
+        const rawBody = parts.slice(4).join(FIELD_SEPARATOR);
+        const needsNodeTruncate = rawBody.length > max_chars;
+        const bodyContent = needsNodeTruncate ? rawBody.slice(0, max_chars) : rawBody;
+        const body =
+          scriptTruncated || needsNodeTruncate
+            ? `${bodyContent}\n...[truncated at ${max_chars} chars]`
+            : bodyContent;
+
+        return okText(
+          `Title: ${noteName}\nFolder: ${noteFolder}\nModified: ${noteModDate}\n---\n${body.length > 0 ? body : '(empty note)'}`
+        );
+      } catch (error) {
+        return handleToolError(error, `Error reading note "${title}"`);
       }
     }
   );

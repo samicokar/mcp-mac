@@ -5,12 +5,16 @@ import type { CommandRunner } from '../runner.js';
 import {
   errText,
   externalActionAnnotations,
+  FIELD_SEPARATOR,
   handleToolError,
   localWriteAnnotations,
   okText,
   readOnlyAnnotations,
   splitDelimitedRecords,
 } from '../tool-helpers.js';
+
+const MAIL_QUERY_MIN_TIMEOUT_MS = 30_000;
+const MAIL_SCAN_WINDOW = 200;
 
 const MAIL_ACCOUNTS_SCRIPT = `
 set outList to {}
@@ -30,6 +34,180 @@ return outText
 
 const MAIL_UNREAD_COUNT_SCRIPT = `tell application "Mail" to get unread count of inbox`;
 const MAIL_TOTAL_COUNT_SCRIPT = `tell application "Mail" to get count of messages of inbox`;
+
+const MAIL_RECENT_MESSAGES_SCRIPT = `
+on cleanField(rawVal)
+  set s to (rawVal as text)
+  repeat with badChar in {character id 30, character id 31, return, linefeed}
+    set AppleScript's text item delimiters to (contents of badChar)
+    set parts to text items of s
+    set AppleScript's text item delimiters to " "
+    set s to parts as text
+  end repeat
+  set AppleScript's text item delimiters to ""
+  return s
+end cleanField
+
+on run argv
+  set numLimit to (item 1 of argv) as integer
+  set unreadOnly to ((item 2 of argv) is "1")
+  set scanWindow to (item 3 of argv) as integer
+  set rawRows to {}
+  set collected to 0
+
+  tell application "Mail"
+    -- Never materialize all messages in large inboxes; fetch only a bounded slice
+    set totalCount to count of messages of inbox
+    if totalCount > 0 then
+      if unreadOnly then
+        set maxScan to scanWindow
+      else
+        set maxScan to numLimit
+      end if
+      if totalCount < maxScan then set maxScan to totalCount
+
+      if maxScan is 1 then
+        set msgSlice to {message 1 of inbox}
+      else
+        set msgSlice to messages 1 thru maxScan of inbox
+      end if
+
+      repeat with i from 1 to count of msgSlice
+        if collected >= numLimit then exit repeat
+        try
+          set aMsg to item i of msgSlice
+          set isRead to true
+          try
+            set isRead to (read status of aMsg)
+          end try
+          if (not unreadOnly) or (not isRead) then
+            set msgSubject to "(No Subject)"
+            try
+              set rawSubj to subject of aMsg
+              if rawSubj is not missing value and (rawSubj as text) is not "" then set msgSubject to (rawSubj as text)
+            end try
+            set msgSender to "(Unknown Sender)"
+            try
+              set rawSender to sender of aMsg
+              if rawSender is not missing value and (rawSender as text) is not "" then set msgSender to (rawSender as text)
+            end try
+            set msgDate to ""
+            try
+              set rawDate to date received of aMsg
+              if rawDate is not missing value then set msgDate to (rawDate as string)
+            end try
+            set statusLabel to "read"
+            if not isRead then set statusLabel to "unread"
+            set end of rawRows to {msgSubject, msgSender, msgDate, statusLabel}
+            set collected to collected + 1
+          end if
+        end try
+      end repeat
+    end if
+  end tell
+
+  set fieldSep to (character id 31)
+  set formattedRows to {}
+  repeat with i from 1 to count of rawRows
+    set rowFields to item i of rawRows
+    set cleanRow to {my cleanField(item 1 of rowFields), my cleanField(item 2 of rowFields), my cleanField(item 3 of rowFields), my cleanField(item 4 of rowFields)}
+    set AppleScript's text item delimiters to fieldSep
+    set rowText to cleanRow as text
+    set AppleScript's text item delimiters to ""
+    set end of formattedRows to rowText
+  end repeat
+  set AppleScript's text item delimiters to (character id 30)
+  set outText to formattedRows as text
+  set AppleScript's text item delimiters to ""
+  return outText
+end run
+`;
+
+const MAIL_SEARCH_MESSAGES_SCRIPT = `
+on cleanField(rawVal)
+  set s to (rawVal as text)
+  repeat with badChar in {character id 30, character id 31, return, linefeed}
+    set AppleScript's text item delimiters to (contents of badChar)
+    set parts to text items of s
+    set AppleScript's text item delimiters to " "
+    set s to parts as text
+  end repeat
+  set AppleScript's text item delimiters to ""
+  return s
+end cleanField
+
+on run argv
+  set queryText to item 1 of argv
+  set numLimit to (item 2 of argv) as integer
+  set scanWindow to (item 3 of argv) as integer
+  set rawRows to {}
+  set collected to 0
+
+  tell application "Mail"
+    -- Scan a bounded recent window instead of unbounded whose-or across 10k+ messages
+    set totalCount to count of messages of inbox
+    if totalCount > 0 then
+      set maxScan to scanWindow
+      if totalCount < maxScan then set maxScan to totalCount
+      if maxScan is 1 then
+        set msgSlice to {message 1 of inbox}
+      else
+        set msgSlice to messages 1 thru maxScan of inbox
+      end if
+
+      repeat with i from 1 to count of msgSlice
+        if collected >= numLimit then exit repeat
+        try
+          set aMsg to item i of msgSlice
+          set msgSubject to ""
+          try
+            set rawSubj to subject of aMsg
+            if rawSubj is not missing value then set msgSubject to (rawSubj as text)
+          end try
+          set msgSender to ""
+          try
+            set rawSender to sender of aMsg
+            if rawSender is not missing value then set msgSender to (rawSender as text)
+          end try
+
+          if (msgSubject contains queryText) or (msgSender contains queryText) then
+            if msgSubject is "" then set msgSubject to "(No Subject)"
+            if msgSender is "" then set msgSender to "(Unknown Sender)"
+            set msgDate to ""
+            try
+              set rawDate to date received of aMsg
+              if rawDate is not missing value then set msgDate to (rawDate as string)
+            end try
+            set isRead to true
+            try
+              set isRead to (read status of aMsg)
+            end try
+            set statusLabel to "read"
+            if not isRead then set statusLabel to "unread"
+            set end of rawRows to {msgSubject, msgSender, msgDate, statusLabel}
+            set collected to collected + 1
+          end if
+        end try
+      end repeat
+    end if
+  end tell
+
+  set fieldSep to (character id 31)
+  set formattedRows to {}
+  repeat with i from 1 to count of rawRows
+    set rowFields to item i of rawRows
+    set cleanRow to {my cleanField(item 1 of rowFields), my cleanField(item 2 of rowFields), my cleanField(item 3 of rowFields), my cleanField(item 4 of rowFields)}
+    set AppleScript's text item delimiters to fieldSep
+    set rowText to cleanRow as text
+    set AppleScript's text item delimiters to ""
+    set end of formattedRows to rowText
+  end repeat
+  set AppleScript's text item delimiters to (character id 30)
+  set outText to formattedRows as text
+  set AppleScript's text item delimiters to ""
+  return outText
+end run
+`;
 
 const MAIL_CREATE_DRAFT_SCRIPT = `
 on run argv
@@ -157,7 +335,29 @@ function parseNonNegativeInt(raw: string): number | null {
   return Number.parseInt(trimmed, 10);
 }
 
-export function registerMailReadTools(server: McpServer, runner: CommandRunner): void {
+function sanitizeSingleLine(value: string): string {
+  return value.replace(/[\r\n\u0000-\u001F\u007F]+/g, ' ').trim();
+}
+
+export function formatMailHeaderRows(rawOutput: string): string[] {
+  return splitDelimitedRecords(rawOutput).map((record) => {
+    const [rawSubject = '', rawSender = '', rawDate = '', rawStatus = 'read'] =
+      record.split(FIELD_SEPARATOR);
+    const subject = sanitizeSingleLine(rawSubject) || '(No Subject)';
+    const sender = sanitizeSingleLine(rawSender) || '(Unknown Sender)';
+    const dateStr = sanitizeSingleLine(rawDate);
+    const badge = rawStatus.trim() === 'unread' ? '[UNREAD]' : '[read]';
+    const datePart = dateStr ? ` (${dateStr})` : '';
+    return `${badge} ${subject} — From: ${sender}${datePart}`;
+  });
+}
+
+export function registerMailReadTools(
+  server: McpServer,
+  runner: CommandRunner,
+  config: ServerConfig
+): void {
+  const queryTimeoutMs = Math.max(config.defaultTimeoutMs, MAIL_QUERY_MIN_TIMEOUT_MS);
   server.registerTool(
     'mail_get_accounts',
     {
@@ -223,6 +423,88 @@ export function registerMailReadTools(server: McpServer, runner: CommandRunner):
         return okText(`Total messages in inbox: ${count}`);
       } catch (error) {
         return handleToolError(error, 'Error getting Mail total inbox count');
+      }
+    }
+  );
+
+  server.registerTool(
+    'mail_get_recent_messages',
+    {
+      title: 'Get Recent Inbox Messages',
+      description: 'List recent email message headers (subject, sender, date, read status) from Apple Mail inbox',
+      inputSchema: z.object({
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(50)
+          .optional()
+          .describe('Maximum number of messages to return (default: 10, max: 50)'),
+        unread_only: z
+          .boolean()
+          .optional()
+          .describe('If true, return only unread inbox messages (default: false)'),
+      }),
+      annotations: readOnlyAnnotations('Get Recent Inbox Messages'),
+    },
+    async ({ limit = 10, unread_only = false }) => {
+      try {
+        const { stdout } = await runner.runAppleScript(
+          MAIL_RECENT_MESSAGES_SCRIPT,
+          [String(limit), unread_only ? '1' : '0', String(MAIL_SCAN_WINDOW)],
+          { appName: 'Mail', timeoutMs: queryTimeoutMs }
+        );
+        const messages = formatMailHeaderRows(stdout);
+        if (messages.length === 0) {
+          return okText(
+            unread_only ? 'No unread messages found in Mail inbox' : 'No messages found in Mail inbox'
+          );
+        }
+        const label = unread_only ? 'Unread Inbox Messages' : 'Recent Inbox Messages';
+        return okText(`${label} (${messages.length}):\n${messages.join('\n')}`);
+      } catch (error) {
+        return handleToolError(error, 'Error getting recent Mail messages');
+      }
+    }
+  );
+
+  server.registerTool(
+    'mail_search_messages',
+    {
+      title: 'Search Inbox Messages',
+      description:
+        'Search the most recent 200 Apple Mail inbox messages by subject or sender and return matching headers',
+      inputSchema: z.object({
+        query: z
+          .string()
+          .trim()
+          .min(1)
+          .max(300)
+          .describe('Text to search for in inbox message subjects or senders'),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(50)
+          .optional()
+          .describe('Maximum number of matching messages to return (default: 10, max: 50)'),
+      }),
+      annotations: readOnlyAnnotations('Search Inbox Messages'),
+    },
+    async ({ query, limit = 10 }) => {
+      try {
+        const { stdout } = await runner.runAppleScript(
+          MAIL_SEARCH_MESSAGES_SCRIPT,
+          [query, String(limit), String(MAIL_SCAN_WINDOW)],
+          { appName: 'Mail', timeoutMs: queryTimeoutMs }
+        );
+        const messages = formatMailHeaderRows(stdout);
+        if (messages.length === 0) {
+          return okText(`No inbox messages found matching "${query}"`);
+        }
+        return okText(`Inbox messages matching "${query}" (${messages.length}):\n${messages.join('\n')}`);
+      } catch (error) {
+        return handleToolError(error, 'Error searching Mail messages');
       }
     }
   );

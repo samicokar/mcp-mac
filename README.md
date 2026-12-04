@@ -11,16 +11,16 @@
 
 ---
 
-## Tools (25 total)
+## Tools (28 total)
 
 Every tool declares MCP safety annotations (`readOnlyHint`, `destructiveHint`, `openWorldHint`).
 
-- **Read-Only (17):**
+- **Read-Only (20):**
   - **Finder:** `finder_get_selection`, `finder_get_current_folder`
-  - **Mail:** `mail_get_accounts`, `mail_get_inbox_count`, `mail_get_total_inbox_count`
+  - **Mail:** `mail_get_accounts`, `mail_get_inbox_count`, `mail_get_total_inbox_count`, `mail_get_recent_messages`, `mail_search_messages`
   - **Contacts:** `contacts_search_people`, `contacts_get_person_info`
   - **Reminders:** `reminders_get_lists`, `reminders_get_incomplete_reminders`
-  - **Notes:** `notes_get_folders`, `notes_get_recent_notes`, `notes_search_notes`
+  - **Notes:** `notes_get_folders`, `notes_get_recent_notes`, `notes_search_notes`, `notes_get_note`
   - **TextEdit:** `textedit_get_documents`
   - **Calendar:** `calendar_get_calendars`, `calendar_get_today_events`, `calendar_get_upcoming_events` *(does not expand older recurring series)*
   - **Shortcuts:** `shortcuts_list`

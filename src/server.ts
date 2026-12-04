@@ -39,9 +39,9 @@ export function createServer(
     }
   );
 
-  // Slice 2: 16 Read-only Apple App tools
+  // Slice 2 + v0.0.3 Read-Only Apple App tools
   registerFinderReadTools(server, runner);
-  registerMailReadTools(server, runner);
+  registerMailReadTools(server, runner, config);
   registerContactsReadTools(server, runner);
   registerRemindersReadTools(server, runner);
   registerNotesReadTools(server, runner, config);

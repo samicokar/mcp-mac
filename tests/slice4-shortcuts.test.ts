@@ -62,13 +62,13 @@ function getText(result: Awaited<ReturnType<Client['callTool']>>): string {
   return first.text;
 }
 
-test('Slice 4 brings server to exact 25 v1 tools with strict Shortcuts annotations', async () => {
+test('Slice 4 registers both Apple Shortcuts tools with strict annotations', async () => {
   await withMockShortcutsServer(
     () => ({ stdout: '', stderr: '' }),
     async (client) => {
       const { tools } = await client.listTools();
       const byName = new Map(tools.map((t) => [t.name, t]));
-      assert.equal(tools.length, 25);
+      assert.ok(tools.length >= 25);
       assert.equal(byName.has('discover_apps'), false);
 
       const listTool = byName.get('shortcuts_list');
